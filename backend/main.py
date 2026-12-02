@@ -224,7 +224,7 @@ class PredictionInput(BaseModel):
 # Individual Prediction Assistant Request Model
 
 class AssistantChatRequest(BaseModel):
-    prediction_id: int = Field(..., gt=0)
+    prediction_id: int | None = Field(default=None, gt=0)
     message: str = Field(..., min_length=1, max_length=1000)
 # Home API
 @app.get("/")
@@ -1032,6 +1032,90 @@ def explain_prediction(prediction_id: int):
 def prediction_assistant(request: AssistantChatRequest):
 
     endpoint_start = time.perf_counter()
+
+    # GENERAL CHAT: No prediction is selected.
+    if request.prediction_id is None:
+        original_message = request.message.strip()
+        answer = (
+            "I can help you understand Cargo Karma, its dashboard, "
+            "machine-learning model, dataset, SHAP explanations and features. "
+            "Ask me a question about the project!"
+        )
+        assistant_source = "General Chat (deterministic fallback)"
+
+        api_key = os.getenv("GEMINI_API_KEY")
+        gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+        disable_gemini = (
+            os.getenv("CARGO_KARMA_DISABLE_GEMINI", "").strip() == "1"
+        )
+
+        if api_key and not disable_gemini:
+            try:
+                client = genai.Client(
+                    api_key=api_key,
+                    http_options=types.HttpOptions(
+                        timeout=20_000,
+                        retry_options=types.HttpRetryOptions(attempts=1)
+                    )
+                )
+
+                prompt = f"""
+You are Cargo Karma's general project assistant.
+
+Answer the user's question clearly and concisely.
+You can explain:
+- Cargo Karma's dashboard and its modules.
+- Machine learning, XGBoost and SHAP concepts.
+- Prediction workflow and risk interpretation.
+- The Brazilian Olist e-commerce dataset used by this project.
+
+IMPORTANT:
+- Do not claim access to a live prediction unless a prediction ID is supplied.
+- Do not invent current dashboard values, prediction history or statistics.
+- The Olist dataset is Brazilian e-commerce data and is not validated
+  for Indian freight, ports or bulk cargo.
+- SHAP explains model behavior, not real-world causation.
+- If a question requires a specific prediction, ask the user to select one.
+- Reply in the same language and writing style as the user's question.
+- Hindi written in Roman letters should receive a Hinglish reply.
+- Keep the answer friendly and normally within 2-5 sentences.
+
+USER QUESTION:
+{original_message}
+"""
+
+                response = client.models.generate_content(
+                    model=gemini_model,
+                    contents=prompt
+                )
+
+                generated_answer = (response.text or "").strip()
+                if generated_answer:
+                    answer = generated_answer
+                    assistant_source = f"Gemini General Chat ({gemini_model})"
+
+            except Exception as gemini_error:
+                print(
+                    "Gemini unavailable; using general chat fallback. "
+                    f"Error type: {type(gemini_error).__name__}"
+                )
+
+        total_elapsed = time.perf_counter() - endpoint_start
+        print(f"[Assistant Timing] General Chat: {total_elapsed:.2f}s")
+
+        return {
+            "success": True,
+            "prediction_id": None,
+            "question": original_message,
+            "answer": answer,
+            "risk_level": None,
+            "probability": None,
+            "source": assistant_source,
+            "disclaimer": (
+                "General project information only. "
+                "Select a prediction for individual SHAP explanations."
+            )
+        }
 
     # Fetch the actual SHAP explanation
     shap_start = time.perf_counter()

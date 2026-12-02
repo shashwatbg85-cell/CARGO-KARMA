@@ -819,7 +819,7 @@ function App() {
   const sendChatMessage = async (messageText = chatInput) => {
     const question = messageText.trim();
 
-    if (!question || !selectedPredictionId || chatLoading) return;
+    if (!question || chatLoading) return;
 
     const userMessage = {
       role: "user",
@@ -833,7 +833,7 @@ function App() {
 
     try {
       const response = await axios.post(`${API}/assistant/chat`, {
-        prediction_id: Number(selectedPredictionId),
+        prediction_id: selectedPredictionId ? Number(selectedPredictionId) : null,
         message: question,
       });
 
@@ -2248,24 +2248,32 @@ function App() {
               </div>
 
               <div className="assistant-context">
-                Analyzing Prediction #{selectedPredictionId || "Not selected"}
+                {selectedPredictionId ? `Analyzing Prediction #${selectedPredictionId}` : "General Chat Mode"}
                 <span>
-                  Responses are based on actual prediction and SHAP outputs.
+                  {selectedPredictionId ? 'Responses are based on actual prediction and SHAP outputs.' : 'Ask general questions about Cargo Karma, machine learning, XGBoost or SHAP.'}
                 </span>
               </div>
 
               <div className="assistant-suggestions">
-                {[
-                  "Explain this prediction",
-                  "Which features increase risk?",
-                  "Which features reduce risk?",
-                  "What are the top contributing features?",
-                ].map((prompt) => (
+                {(selectedPredictionId
+                  ? [
+                      "Explain this prediction",
+                      "Which features increase risk?",
+                      "Which features reduce risk?",
+                      "What are the top contributing features?",
+                    ]
+                  : [
+                      "What is Cargo Karma?",
+                      "Explain XGBoost",
+                      "What is SHAP?",
+                      "Explain the project dataset",
+                    ]
+                ).map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => sendChatMessage(prompt)}
-                    disabled={!selectedPredictionId || chatLoading}
+                    disabled={chatLoading}
                   >
                     {prompt}
                   </button>
@@ -2275,10 +2283,11 @@ function App() {
               <div className="assistant-chat">
                 {chatMessages.length === 0 && (
                   <div className="assistant-empty">
-                    <h4>How can I help you understand this prediction?</h4>
+                    <h4>{selectedPredictionId ? "How can I help you understand this prediction?" : "How can I help you today?"}</h4>
                     <p>
-                      Ask about risk probability, important features, or
-                      individual SHAP contributions.
+                      {selectedPredictionId
+                        ? "Ask about risk probability, important features, or individual SHAP contributions."
+                        : "Ask about Cargo Karma, its dashboard, machine learning, dataset, or project features."}
                     </p>
                   </div>
                 )}
@@ -2316,16 +2325,16 @@ function App() {
                   type="text"
                   value={chatInput}
                   onChange={(event) => setChatInput(event.target.value)}
-                  placeholder="Ask something about this prediction..."
+                  placeholder={selectedPredictionId ? "Ask something about this prediction..." : "Ask Cargo Karma AI anything about the project..."}
                   maxLength={1000}
-                  disabled={!selectedPredictionId || chatLoading}
+                  disabled={chatLoading}
                 />
 
                 <button
                   type="button"
                   className={`assistant-mic-btn ${isListening ? "listening" : ""}`}
                   onClick={startVoiceInput}
-                  disabled={!selectedPredictionId || chatLoading}
+                  disabled={chatLoading}
                   title={isListening ? "Stop listening" : "Speak your question"}
                   aria-label={
                     isListening ? "Stop voice input" : "Start voice input"
@@ -2337,7 +2346,7 @@ function App() {
                 <button
                   type="submit"
                   disabled={
-                    !chatInput.trim() || !selectedPredictionId || chatLoading
+                    !chatInput.trim() || chatLoading
                   }
                 >
                   Send
