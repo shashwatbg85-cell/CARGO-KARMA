@@ -50,3 +50,8 @@ models/Cargo Karma_xgboost.pkl
 # Backup and external repos
 *.bak
 /unslop/
+# Local development backups
+backups/
+*.backup
+
+tests/fixtures/test_oversized.csv

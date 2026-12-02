@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { motion } from "framer-motion";
 import axios from "axios";
 import {
@@ -28,19 +28,38 @@ import {
   Save,
   RotateCcw,
   Info,
+  Mic,
+  MicOff,
   SlidersHorizontal,
 } from "lucide-react";
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-} from "recharts";
+
 import "./App.css";
+const ReactMarkdown = lazy(() => import("react-markdown"));
+const ResponsiveContainer = lazy(() =>
+  import("recharts").then((module) => ({ default: module.ResponsiveContainer }))
+);
+const BarChart = lazy(() =>
+  import("recharts").then((module) => ({ default: module.BarChart }))
+);
+const Bar = lazy(() =>
+  import("recharts").then((module) => ({ default: module.Bar }))
+);
+const XAxis = lazy(() =>
+  import("recharts").then((module) => ({ default: module.XAxis }))
+);
+const YAxis = lazy(() =>
+  import("recharts").then((module) => ({ default: module.YAxis }))
+);
+const CartesianGrid = lazy(() =>
+  import("recharts").then((module) => ({ default: module.CartesianGrid }))
+);
+const Tooltip = lazy(() =>
+  import("recharts").then((module) => ({ default: module.Tooltip }))
+);
+const Legend = lazy(() =>
+  import("recharts").then((module) => ({ default: module.Legend }))
+);
+
 
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
@@ -125,6 +144,18 @@ function App() {
   const [shapImportance, setShapImportance] = useState([]);
   const [shapLoading, setShapLoading] = useState(false);
   const [shapError, setShapError] = useState("");
+  // Individual SHAP Explanation states
+  const [selectedPredictionId, setSelectedPredictionId] = useState("");
+  const [individualExplanation, setIndividualExplanation] = useState(null);
+  const [individualShapLoading, setIndividualShapLoading] = useState(false);
+  const [individualShapError, setIndividualShapError] = useState("");
+  // AI Assistant states
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState("");
+  const [isListening, setIsListening] = useState(false);
+  const recognitionRef = useRef(null);
 
   // Risk Prediction States
   const [predictionData, setPredictionData] = useState({
@@ -743,7 +774,11 @@ function App() {
 
     try {
       const response = await axios.get(`${API}/prediction-history`);
-      setPredictionHistory(response.data.history || []);
+      const history = response.data.history || [];
+      setPredictionHistory(history);
+      setSelectedPredictionId(
+        (current) => current || String(history[0]?.id ?? ""),
+      );
     } catch (err) {
       setHistoryError(
         err.response?.data?.detail ||
@@ -753,9 +788,162 @@ function App() {
       setHistoryLoading(false);
     }
   };
+  // Fetch individual SHAP explanation for selected prediction
+  const fetchIndividualExplanation = async (predictionId) => {
+    if (!predictionId) {
+      setIndividualExplanation(null);
+      setIndividualShapError("");
+      return;
+    }
+
+    setIndividualShapLoading(true);
+    setIndividualShapError("");
+    setIndividualExplanation(null);
+
+    try {
+      const response = await axios.get(
+        `${API}/explain/prediction/${predictionId}`,
+      );
+
+      setIndividualExplanation(response.data);
+    } catch (err) {
+      setIndividualShapError(
+        err.response?.data?.detail ||
+          "Unable to load individual SHAP explanation.",
+      );
+    } finally {
+      setIndividualShapLoading(false);
+    }
+  };
+  // Send message to Cargo Karma AI Assistant
+  const sendChatMessage = async (messageText = chatInput) => {
+    const question = messageText.trim();
+
+    if (!question || !selectedPredictionId || chatLoading) return;
+
+    const userMessage = {
+      role: "user",
+      content: question,
+    };
+
+    setChatMessages((previous) => [...previous, userMessage]);
+    setChatInput("");
+    setChatError("");
+    setChatLoading(true);
+
+    try {
+      const response = await axios.post(`${API}/assistant/chat`, {
+        prediction_id: Number(selectedPredictionId),
+        message: question,
+      });
+
+      setChatMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          content: response.data.answer,
+        },
+      ]);
+    } catch (err) {
+      setChatError(
+        err.response?.data?.detail ||
+          "Unable to connect to Cargo Karma Assistant.",
+      );
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  // Voice input for Cargo Karma AI Assistant
+  const startVoiceInput = () => {
+    if (isListening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setChatError(
+        "Voice input is not supported in this browser. Please use Chrome or Edge.",
+      );
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "hi-IN";
+    recognition.continuous = false;
+    recognition.interimResults = false;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+      setChatError("");
+    };
+
+    recognition.onresult = (event) => {
+      const transcript = event.results[0][0].transcript.trim();
+
+      if (transcript) {
+        setChatInput((previous) =>
+          previous ? `${previous} ${transcript}` : transcript,
+        );
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (event.error === "not-allowed") {
+        setChatError(
+          "Microphone permission denied. Please allow microphone access in your browser.",
+        );
+      } else if (event.error !== "no-speech") {
+        setChatError(`Voice recognition error: ${event.error}`);
+      }
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = recognition;
+
+    try {
+      recognition.start();
+    } catch (error) {
+      setIsListening(false);
+      recognitionRef.current = null;
+      setChatError("Unable to start voice recognition. Please try again.");
+    }
+  };
+
+  // Stop voice recognition when component unmounts
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.abort();
+    };
+  }, []);
+
+  // Reset assistant conversation when prediction changes
+  useEffect(() => {
+    setChatMessages([]);
+    setChatInput("");
+    setChatError("");
+  }, [selectedPredictionId]);
+
+  // Load explanation whenever selected prediction changes
+  useEffect(() => {
+    if (activePage !== "Explainable AI" || !selectedPredictionId) return;
+
+    fetchIndividualExplanation(selectedPredictionId);
+  }, [activePage, selectedPredictionId]);
 
   useEffect(() => {
-    if (activePage === "Prediction History" || activePage === "Reports") {
+    if (
+      activePage === "Prediction History" ||
+      activePage === "Reports" ||
+      activePage === "Explainable AI"
+    ) {
       const timer = setTimeout(() => {
         fetchPredictionHistory();
       }, 0);
@@ -923,6 +1111,8 @@ function App() {
             </div>
           </div>
         </header>
+
+        <Suspense fallback={<div className="page-loading">Loading visualizations...</div>}>
 
         {/* OVERVIEW */}
         {activePage === "Overview" && (
@@ -1779,6 +1969,385 @@ function App() {
                   No SHAP importance data available.
                 </p>
               )}
+            </div>
+            {/* INDIVIDUAL SHAP EXPLANATION BOARD */}
+            <div className="panel individual-shap-panel">
+              <div className="panel-heading">
+                <div>
+                  <h3>Individual Prediction Explanation</h3>
+                  <p>
+                    Understand which features influenced a specific saved
+                    prediction.
+                  </p>
+                </div>
+                <BrainCircuit size={20} />
+              </div>
+
+              <div className="individual-shap-selector">
+                <label htmlFor="shap-prediction-select">
+                  Select Prediction
+                </label>
+
+                <select
+                  id="shap-prediction-select"
+                  value={selectedPredictionId}
+                  onChange={(event) =>
+                    setSelectedPredictionId(event.target.value)
+                  }
+                  disabled={historyLoading || predictionHistory.length === 0}
+                >
+                  {predictionHistory.length === 0 && (
+                    <option value="">No saved predictions available</option>
+                  )}
+
+                  {predictionHistory.map((record) => (
+                    <option key={record.id} value={String(record.id)}>
+                      #{record.id} — {record.risk_level} —{" "}
+                      {Number(record.late_delivery_probability).toFixed(2)}%
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {historyLoading && (
+                <p className="analytics-message">
+                  Loading saved predictions...
+                </p>
+              )}
+
+              {individualShapLoading && (
+                <p className="analytics-message">
+                  Calculating individual SHAP contributions...
+                </p>
+              )}
+
+              {individualShapError && (
+                <div className="error-message individual-shap-error">
+                  {individualShapError}
+                </div>
+              )}
+
+              {!historyLoading &&
+                !individualShapLoading &&
+                !individualShapError &&
+                individualExplanation && (
+                  <>
+                    <div className="stats-grid individual-shap-stats">
+                      <div className="stat-card">
+                        <span>Prediction ID</span>
+                        <h2>#{individualExplanation.prediction_id}</h2>
+                        <p>Saved prediction</p>
+                      </div>
+
+                      <div className="stat-card">
+                        <span>Risk Level</span>
+                        <h2>{individualExplanation.risk_level}</h2>
+                        <p>Model classification</p>
+                      </div>
+
+                      <div className="stat-card">
+                        <span>Late Delivery Probability</span>
+                        <h2>
+                          {Number(
+                            individualExplanation.calculated_probability,
+                          ).toFixed(2)}
+                          %
+                        </h2>
+                        <p>Calculated model probability</p>
+                      </div>
+
+                      <div className="stat-card">
+                        <span>Features Explained</span>
+                        <h2>{individualExplanation.feature_count}</h2>
+                        <p>Original input features</p>
+                      </div>
+                    </div>
+
+                    <div className="individual-shap-chart-heading">
+                      <h4>Feature Contributions</h4>
+                      <p>
+                        Positive values increase the model's late-delivery risk
+                        score; negative values decrease it.
+                      </p>
+                    </div>
+
+                    <div className="feature-chart individual-shap-chart">
+                      <ResponsiveContainer width="100%" height={650}>
+                        <BarChart
+                          data={[...individualExplanation.features].sort(
+                            (a, b) => a.shap_value - b.shap_value,
+                          )}
+                          layout="vertical"
+                          margin={{
+                            top: 10,
+                            right: 35,
+                            left: 25,
+                            bottom: 10,
+                          }}
+                        >
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke="#29374d"
+                            horizontal={false}
+                          />
+
+                          <XAxis
+                            type="number"
+                            stroke="#94a3b8"
+                            tick={{ fill: "#94a3b8", fontSize: 11 }}
+                          />
+
+                          <YAxis
+                            type="category"
+                            dataKey="feature"
+                            width={190}
+                            stroke="#94a3b8"
+                            tick={{ fill: "#cbd5e1", fontSize: 11 }}
+                          />
+
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: "#0d182b",
+                              border: "1px solid #1e3352",
+                              borderRadius: "8px",
+                              color: "#f0f6fc",
+                              fontSize: "12px",
+                            }}
+                            formatter={(value) => [
+                              Number(value).toFixed(6),
+                              "SHAP Contribution",
+                            ]}
+                          />
+
+                          <Bar
+                            dataKey="shap_value"
+                            radius={[0, 4, 4, 0]}
+                            barSize={17}
+                            fill="#00d4ff"
+                          />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+
+                    <div className="individual-shap-table-wrapper">
+                      <h4>Feature-Level Explanation</h4>
+
+                      <div className="table-wrapper">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Feature</th>
+                              <th>Input Value</th>
+                              <th>SHAP Contribution</th>
+                              <th>Impact</th>
+                            </tr>
+                          </thead>
+
+                          <tbody>
+                            {individualExplanation.features.map((feature) => (
+                              <tr key={feature.feature}>
+                                <td>{feature.feature}</td>
+                                <td>{String(feature.input_value)}</td>
+                                <td>{Number(feature.shap_value).toFixed(6)}</td>
+                                <td>
+                                  {feature.direction ===
+                                  "increases_late_delivery_risk" ? (
+                                    <span className="shap-impact-positive">
+                                      Increases risk
+                                    </span>
+                                  ) : feature.direction ===
+                                    "decreases_late_delivery_risk" ? (
+                                    <span className="shap-impact-negative">
+                                      Decreases risk
+                                    </span>
+                                  ) : (
+                                    <span>Neutral</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="individual-shap-verification">
+                      <h4>Model Explanation Verification</h4>
+
+                      <div className="info-row">
+                        <span>Base Value</span>
+                        <strong>
+                          {Number(individualExplanation.base_value).toFixed(8)}
+                        </strong>
+                      </div>
+
+                      <div className="info-row">
+                        <span>Total SHAP Contribution</span>
+                        <strong>
+                          {Number(
+                            individualExplanation.total_shap_contribution,
+                          ).toFixed(8)}
+                        </strong>
+                      </div>
+
+                      <div className="info-row">
+                        <span>Raw Model Score</span>
+                        <strong>
+                          {Number(
+                            individualExplanation.raw_model_score,
+                          ).toFixed(8)}
+                        </strong>
+                      </div>
+
+                      <div className="info-row">
+                        <span>Additivity Error</span>
+                        <strong>
+                          {Number(
+                            individualExplanation.additivity_error,
+                          ).toExponential(3)}
+                        </strong>
+                      </div>
+
+                      <div className="comparison-note">
+                        {individualExplanation.explanation_note}
+                        <br />
+                        Explanation scale:{" "}
+                        {individualExplanation.explanation_scale}.
+                      </div>
+                    </div>
+                  </>
+                )}
+            </div>
+
+            {/* CARGO KARMA AI ASSISTANT */}
+            <div className="panel assistant-panel">
+              <div className="panel-heading">
+                <div>
+                  <h3>Cargo Karma AI Assistant</h3>
+                  <p>
+                    Ask questions about the selected prediction and its SHAP
+                    explanation.
+                  </p>
+                </div>
+                <div className="assistant-header-actions">
+                  <span className="assistant-status">MODEL-BASED</span>
+
+                  <button
+                    type="button"
+                    className="assistant-clear-btn"
+                    onClick={() => {
+                      setChatMessages([]);
+                      setChatInput("");
+                      setChatError("");
+                    }}
+                    disabled={chatMessages.length === 0 || chatLoading}
+                  >
+                    Clear Chat
+                  </button>
+                </div>
+              </div>
+
+              <div className="assistant-context">
+                Analyzing Prediction #{selectedPredictionId || "Not selected"}
+                <span>
+                  Responses are based on actual prediction and SHAP outputs.
+                </span>
+              </div>
+
+              <div className="assistant-suggestions">
+                {[
+                  "Explain this prediction",
+                  "Which features increase risk?",
+                  "Which features reduce risk?",
+                  "What are the top contributing features?",
+                ].map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => sendChatMessage(prompt)}
+                    disabled={!selectedPredictionId || chatLoading}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+
+              <div className="assistant-chat">
+                {chatMessages.length === 0 && (
+                  <div className="assistant-empty">
+                    <h4>How can I help you understand this prediction?</h4>
+                    <p>
+                      Ask about risk probability, important features, or
+                      individual SHAP contributions.
+                    </p>
+                  </div>
+                )}
+
+                {chatMessages.map((msg, index) => (
+                  <div key={index} className={`assistant-message ${msg.role}`}>
+                    <span>
+                      {msg.role === "user" ? "You" : "Cargo Karma AI"}
+                    </span>
+                    <Suspense fallback={<span>Loading response...</span>}>
+                      <ReactMarkdown>
+                        {msg.content.replace(/\\([*_])/g, "$1")}
+                      </ReactMarkdown>
+                    </Suspense>
+                  </div>
+                ))}
+
+                {chatLoading && (
+                  <div className="assistant-typing">
+                    Analyzing prediction...
+                  </div>
+                )}
+              </div>
+
+              {chatError && <div className="assistant-error">{chatError}</div>}
+
+              <form
+                className="assistant-input-area"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  sendChatMessage();
+                }}
+              >
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(event) => setChatInput(event.target.value)}
+                  placeholder="Ask something about this prediction..."
+                  maxLength={1000}
+                  disabled={!selectedPredictionId || chatLoading}
+                />
+
+                <button
+                  type="button"
+                  className={`assistant-mic-btn ${isListening ? "listening" : ""}`}
+                  onClick={startVoiceInput}
+                  disabled={!selectedPredictionId || chatLoading}
+                  title={isListening ? "Stop listening" : "Speak your question"}
+                  aria-label={
+                    isListening ? "Stop voice input" : "Start voice input"
+                  }
+                >
+                  {isListening ? <MicOff size={18} /> : <Mic size={18} />}
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={
+                    !chatInput.trim() || !selectedPredictionId || chatLoading
+                  }
+                >
+                  Send
+                </button>
+              </form>
+
+              <div className="assistant-disclaimer">
+                Note: SHAP explains model behaviour, not real-world causation.
+                Contributions are measured on the model's raw-margin scale.
+              </div>
             </div>
 
             {/* SHAP EXPLANATION */}
@@ -2671,6 +3240,8 @@ function App() {
             </button>
           </section>
         )}
+
+        </Suspense>
 
         <footer>
           Cargo Karma © 2026

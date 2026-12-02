@@ -1,0 +1,2 @@
+customer_state,Total_Items,Total_Price,Average_Price,Unique_Products,Unique_Sellers,Product_Weight,Product_Length,Product_Height,Product_Width,Seller_State,Product_Category,Total_Payment,Payment_Installments,Payment_Methods,Purchase_Year,Purchase_Month,Purchase_Day,Purchase_Hour,Purchase_Weekday
+SP,2,150.0,75.0,2,1,500.0,20.0,10.0,15.0,SP,health_beauty,170.0,1,1,2018,5,15,14,1

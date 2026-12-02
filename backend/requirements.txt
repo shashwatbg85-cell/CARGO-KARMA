@@ -7,3 +7,5 @@ scikit-learn==1.9.1
 xgboost==3.4.1
 python-multipart==0.0.34
 pydantic==2.14.3
+python-dotenv
+google-genai==3.6.1
